@@ -79,7 +79,8 @@ export const BUILTIN_COMMANDS: Array<{
     aliases: ["skill"],
     shortcut: ["alt", "s"],
   },
-  { name: "mode", detail: "Switch execution mode (Default / Accept edits / Auto / Plan)", icon: "sliders", instant: true, shortcut: ["alt", "m"] },
+  { name: "mode", detail: "Switch execution mode (Default / Accept edits / Auto / Plan / YOLO)", icon: "sliders", instant: true, shortcut: ["alt", "m"] },
+  { name: "yolo", detail: "Toggle YOLO mode (auto-approve all tool permissions)", icon: "bolt", instant: true },
   { name: "effort", detail: "Switch reasoning effort level (Low / Medium / High / Extra)", icon: "brain", instant: true, shortcut: ["shift", "tab"] },
   { name: "resume", detail: "Browse and resume a previous Antigravity session", icon: "history", instant: true, aliases: ["sessions"] },
   { name: "fork", detail: "Fork current session into a new conversation branch", icon: "branch", instant: true },
@@ -205,6 +206,18 @@ export const COMMAND_FLAGS: Record<string, CommandFlagDef[]> = {
     { flag: "worker", detail: "Pick Orchestrator Worker (Executor) model" },
     { flag: "preset", detail: "Apply a Neon / Carbon Orchestrator preset" },
     { flag: "reload", detail: "Reload ACP session worker to apply changes immediately" },
+  ],
+  mode: [
+    { flag: "default", detail: "Ask before running tools or editing files" },
+    { flag: "accept-edits", detail: "Auto-approve file edits, confirm commands" },
+    { flag: "auto", detail: "Antigravity native auto execution mode" },
+    { flag: "plan", detail: "Read-only planning mode" },
+    { flag: "yolo", detail: "Auto-approve all tool permission requests", recommended: true },
+  ],
+  yolo: [
+    { flag: "on", detail: "Enable YOLO mode (auto-approve all permissions)" },
+    { flag: "off", detail: "Disable YOLO mode and restore previous mode" },
+    { flag: "status", detail: "Show current YOLO mode status" },
   ],
 };
 

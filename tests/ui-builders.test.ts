@@ -973,5 +973,40 @@ describe("OMP UI Builders (Tern ACP parity)", () => {
     expect(usageBody?.c?.some((n) => n.id === "layer.usage.body.group.0" && n.k === "card")).toBe(true);
     const usageFoot = usageOverlay?.c?.find((n) => n.id === "layer.usage.foot");
     expect(usageFoot?.c?.some((n) => n.id === "layer.usage.foot.refresh")).toBe(true);
+
+    // YOLO mode renders warning tone and bolt icon in the composer mode chip
+    const yoloDock = buildDockRegion({
+      draftText: "",
+      cursor: 0,
+      decor: [],
+      busy: false,
+      connecting: false,
+      workingLabel: "Working",
+      turnStartedAt: null,
+      queuedPrompts: [],
+      hasPendingPermission: false,
+      hasModalOverlay: false,
+      modelLabel: "Gemini 4 Neon",
+      modeLabel: "YOLO",
+      isYoloMode: true,
+      effortLevel: "High",
+      hasModeOption: true,
+      hasEffortOption: true,
+      usage: null,
+      tokensPerSec: 0,
+      settings: SETTINGS,
+      now: 2000,
+    });
+    const yoloBar = yoloDock.c?.find((n) => n.id === "dock.composer")?.c?.find((n) => n.id === "dock.composer.bar");
+    const yoloModeChip = yoloBar?.c?.find((n) => n.id === "dock.composer.bar.mode");
+    expect(yoloModeChip?.p?.tone).toBe("warning");
+    expect(yoloModeChip?.c?.find((n) => n.id === "dock.composer.bar.mode.icon")?.p).toMatchObject({
+      name: "bolt",
+      tone: "warning",
+    });
+    expect(yoloModeChip?.c?.find((n) => n.id === "dock.composer.bar.mode.name")?.p).toMatchObject({
+      text: "YOLO",
+      tone: "warning",
+    });
   });
 });
