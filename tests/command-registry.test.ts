@@ -16,6 +16,21 @@ describe("CommandRegistry (OMP-style skills & slash commands)", () => {
     },
   ];
 
+  test("registers /usage and /quota as builtin session commands even before ACP commands arrive", () => {
+    const fresh = new CommandRegistry();
+
+    const usage = fresh.getByName("usage");
+    expect(usage?.name).toBe("usage");
+    expect(usage?.category).toBe("session");
+    expect(usage?.isBuiltin).toBe(true);
+    expect(usage?.instant).toBe(true);
+    expect(usage?.shortcut).toEqual(["alt", "u"]);
+
+    expect(fresh.getByName("quota")?.name).toBe("usage");
+    expect(fresh.search("usage")[0]?.entry.name).toBe("usage");
+    expect(fresh.search("quota")[0]?.entry.name).toBe("usage");
+  });
+
   test("deduplicates ck-* when ck:* exists, categorizes commands, and sanitizes descriptions", () => {
     const reg = new CommandRegistry();
     reg.setAcpCommands(sampleAcpCommands);
@@ -27,7 +42,8 @@ describe("CommandRegistry (OMP-style skills & slash commands)", () => {
     expect(names).not.toContain("ck-plan");
 
     const usage = reg.getByName("usage");
-    expect(usage?.category).toBe("antigravity");
+    expect(usage?.category).toBe("session");
+    expect(usage?.isBuiltin).toBe(true);
     expect(usage?.instant).toBe(true);
 
     const goal = reg.getByName("goal");

@@ -15,7 +15,7 @@ import {
   resolveAcpModelTarget,
   updateAgyCliSettings,
 } from "./acp/agy-settings.ts";
-import { type AgyQuotaSnapshot, fetchAgyUsage } from "./acp/agy-usage.ts";
+import { type AgyQuotaSnapshot, fetchAgyUsage, formatQuotaSummarySeg } from "./acp/agy-usage.ts";
 import { AcpClient } from "./acp/client.ts";
 import type {
   AcpAvailableCommand,
@@ -2174,7 +2174,7 @@ export class AgyOmpApp {
 
     const job = (async () => {
       try {
-        const snap = await fetchAgyUsage({ binary: this.opts.binary });
+        const snap = await fetchAgyUsage({ binary: this.opts.agyBinary });
         if (this.disposed) return;
         this.lastQuotaFetchAt = Date.now();
         if (snap.groups.length > 0 || !this.quota || this.quota.groups.length === 0) {
@@ -2583,6 +2583,12 @@ export class AgyOmpApp {
         else if (ent.name === "mode") value = this.getModeLabel();
         else if (ent.name === "effort") value = this.getEffortLabel() ?? undefined;
         else if (ent.name === "skills") value = `${skillCount} skills`;
+        else if (ent.name === "usage") {
+          value =
+            this.quota && this.quota.groups.length > 0
+              ? formatQuotaSummarySeg(this.quota, this.getModelLabel())?.text
+              : undefined;
+        }
         else value = m.isRecent ? "Recent" : badgeByCat[ent.category];
 
         return {
