@@ -40,3 +40,13 @@ jobs:
 
       - name: CLI smoke test
         run: bun run src/index.ts --help > /dev/null
+
+  review-gate:
+    name: review-gate
+    needs: build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    environment: pr-review
+    steps:
+      - name: Manual review approved
+        run: echo "Review approved by ${{ github.actor }} — safe to merge."
