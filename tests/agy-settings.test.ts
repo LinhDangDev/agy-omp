@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  computeModelRestorePlan,
   formatAgySettingsModelName,
   formatOrchestratorSummary,
   formatShortModelName,
@@ -151,5 +152,83 @@ describe("agy-settings & Orchestrator config sync", () => {
     ).toBe("Carbon H → Hydrogen M");
     expect(formatAgySettingsModelName("Gemini 4 Neon", "Extra")).toBe("Gemini 4 Neon (XHigh)");
     expect(formatAgySettingsModelName("Orchestrator (Neon)", null)).toBe("Orchestrator (Neon)");
+  });
+
+  test("computeModelRestorePlan restores Orchestrator or model+effort after load/resume", () => {
+    const makeLoadedConfig = (currentModel: string, currentEffort: string): AcpConfigOption[] => [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: currentModel,
+        options: [
+          { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+          { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+          { value: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+        ],
+      },
+      {
+        id: "thought_level",
+        name: "Thinking Level",
+        category: "thought_level",
+        type: "select",
+        currentValue: currentEffort,
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+      },
+    ];
+    const legacyModels: AcpLegacyModel[] = [
+      { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+      { modelId: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)" },
+      { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+    ];
+
+    // Loaded session fell back to Gemini 4 Neon -> restore Orchestrator (Neon)
+    expect(
+      computeModelRestorePlan("Orchestrator (Neon)", makeLoadedConfig("gemini-4-neon", "high"), legacyModels),
+    ).toEqual({
+      modelConfigId: "model",
+      modelValue: "gemini-pro-orchestrator-neon",
+    });
+
+    // Loaded session already matches Orchestrator (Neon) -> no-op
+    expect(
+      computeModelRestorePlan(
+        "Orchestrator (Neon)",
+        makeLoadedConfig("gemini-pro-orchestrator-neon", "high"),
+        legacyModels,
+      ),
+    ).toBeNull();
+
+    // Restores both model and thought level
+    expect(
+      computeModelRestorePlan(
+        "Gemini 4 Carbon (Medium)",
+        makeLoadedConfig("gemini-4-neon", "high"),
+        legacyModels,
+      ),
+    ).toEqual({
+      modelConfigId: "model",
+      modelValue: "gemini-4-carbon",
+      effortConfigId: "thought_level",
+      thoughtLevel: "medium",
+    });
+
+    // Restores thought level only when model already matches
+    expect(
+      computeModelRestorePlan(
+        "Gemini 4 Neon (High)",
+        makeLoadedConfig("gemini-4-neon", "low"),
+        legacyModels,
+      ),
+    ).toEqual({
+      modelConfigId: "model",
+      effortConfigId: "thought_level",
+      thoughtLevel: "high",
+    });
   });
 });

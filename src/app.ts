@@ -335,7 +335,6 @@ export class AgyOmpApp {
       }
 
       let sessionRes: AcpNewSessionResult;
-      const isResuming = Boolean(this.opts.resumeSessionId || this.opts.continueLatest);
       if (this.opts.resumeSessionId) {
         sessionRes = await this.acp.loadSession(this.opts.resumeSessionId, this.opts.cwd);
       } else if (this.opts.continueLatest) {
@@ -354,7 +353,7 @@ export class AgyOmpApp {
 
       if (this.opts.initialModel) {
         await this.selectModel(this.opts.initialModel, false).catch(() => {});
-      } else if (!isResuming && this.settings.syncAgySettings !== false && this.savedAgyModel) {
+      } else if (this.settings.syncAgySettings !== false && this.savedAgyModel) {
         await this.selectModel(this.savedAgyModel, false).catch(() => {});
       }
       const targetMode =
@@ -1768,6 +1767,25 @@ export class AgyOmpApp {
     this.scheduleRender();
   }
 
+  private async restoreActiveModel(
+    targetModel: string | undefined,
+    targetEffort?: string,
+  ): Promise<void> {
+    if (targetModel && targetModel !== this.getCurrentModelId()) {
+      await this.selectModel(targetModel, false).catch(() => {});
+    }
+    if (targetEffort && this.sessionId) {
+      const effOpt = this.getEffortConfigOption();
+      if (effOpt && String(effOpt.currentValue) !== targetEffort) {
+        const effRes = await this.acp
+          .setConfigOption(this.sessionId, effOpt.id, targetEffort)
+          .catch(() => null);
+        if (effRes?.configOptions) this.configOptions = effRes.configOptions;
+        else effOpt.currentValue = targetEffort;
+      }
+    }
+  }
+
   private async forkCurrentSession(): Promise<void> {
     if (!this.sessionId) return;
     if (this.busy) {
@@ -1775,10 +1793,17 @@ export class AgyOmpApp {
       this.scheduleRender();
       return;
     }
+    const prevModelId = this.getCurrentModelId();
+    const prevEffortOpt = this.getEffortConfigOption();
+    const prevEffort =
+      typeof prevEffortOpt?.currentValue === "string" ? prevEffortOpt.currentValue : undefined;
+    const targetModel =
+      prevModelId || (this.settings.syncAgySettings !== false ? this.savedAgyModel : undefined);
     const targetMode = this.settings.defaultMode ?? this.getCurrentModeId();
     try {
       const res = await this.acp.forkSession(this.sessionId, this.opts.cwd);
       this.applySessionState(res);
+      await this.restoreActiveModel(targetModel, prevEffort);
       if (targetMode) {
         await this.selectMode(targetMode, false).catch(() => {});
       }
@@ -1790,6 +1815,13 @@ export class AgyOmpApp {
   }
 
   private async resumeSession(sessionId: string): Promise<void> {
+    const prevModelId = this.getCurrentModelId();
+    const prevEffortOpt = this.getEffortConfigOption();
+    const prevEffort =
+      typeof prevEffortOpt?.currentValue === "string" ? prevEffortOpt.currentValue : undefined;
+    const targetModel =
+      prevModelId || (this.settings.syncAgySettings !== false ? this.savedAgyModel : undefined);
+
     this.overlay = { type: "none" };
     this.items = [];
     this.activeThoughtItem = null;
@@ -1804,6 +1836,7 @@ export class AgyOmpApp {
     try {
       const res = await this.acp.loadSession(sessionId, this.opts.cwd);
       this.applySessionState(res);
+      await this.restoreActiveModel(targetModel, prevEffort);
       const targetMode =
         this.settings.defaultMode ?? (this.yoloMode ? YOLO_MODE_ID : undefined);
       if (targetMode) {

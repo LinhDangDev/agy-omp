@@ -286,6 +286,55 @@ export function resolveAcpModelTarget(
   };
 }
 
+export interface ModelRestorePlan {
+  modelConfigId: string;
+  modelValue?: string;
+  effortConfigId?: string;
+  thoughtLevel?: string;
+}
+
+/**
+ * Computes which ACP `model` and/or `thought_level` config options need to be updated
+ * after `session/new`, `session/load`, or `session/resume` to match `savedModel`.
+ */
+export function computeModelRestorePlan(
+  savedModel: string | undefined,
+  configOptions: AcpConfigOption[],
+  legacyModels?: AcpLegacyModel[] | null,
+): ModelRestorePlan | null {
+  const trimmed = savedModel?.trim();
+  if (!trimmed) return null;
+
+  const resolved = resolveAcpModelTarget(trimmed, configOptions, legacyModels);
+  const modelOpt =
+    configOptions.find((o) => o.category === "model") ??
+    configOptions.find((o) => /model/i.test(o.id) && o.type === "select");
+  const effortOpt =
+    configOptions.find((o) => o.category === "thought_level") ??
+    configOptions.find((o) => /(effort|thought|reason)/i.test(o.id) && o.type === "select");
+
+  const needsModel = Boolean(
+    resolved.modelValue && resolved.modelValue !== String(modelOpt?.currentValue ?? ""),
+  );
+  const needsEffort = Boolean(
+    resolved.thoughtLevel &&
+      effortOpt &&
+      resolved.thoughtLevel !== String(effortOpt.currentValue ?? ""),
+  );
+
+  if (!needsModel && !needsEffort) {
+    return null;
+  }
+
+  return {
+    modelConfigId: modelOpt?.id ?? "model",
+    ...(needsModel ? { modelValue: resolved.modelValue } : {}),
+    ...(needsEffort && effortOpt
+      ? { effortConfigId: effortOpt.id, thoughtLevel: resolved.thoughtLevel }
+      : {}),
+  };
+}
+
 /**
  * Formats a display name for saving to `~/.gemini/antigravity-cli/settings.json`'s `"model"` field.
  */
