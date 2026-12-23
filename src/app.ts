@@ -2207,7 +2207,7 @@ export class AgyOmpApp {
 
     const job = (async () => {
       try {
-        const snap = await fetchAgyUsage({ binary: this.opts.binary });
+        const snap = await fetchAgyUsage({ binary: this.opts.agyBinary });
         if (this.disposed) return;
         this.lastQuotaFetchAt = Date.now();
         if (snap.groups.length > 0 || !this.quota || this.quota.groups.length === 0) {
@@ -3305,14 +3305,15 @@ export class AgyOmpApp {
     if (state.editing) {
       const editRow = rows.find((r) => r.id === state.editing!.row);
       if (editRow && editRow.control.k === "choice") {
-        const opts = editRow.control.options;
+        const control = editRow.control;
+        const opts = control.options;
         if (
           (key.name === "up" || key.name === "down" || (key.ctrl && (key.name === "n" || key.name === "p"))) &&
           opts.length > 0
         ) {
           const curIdx = Math.max(
             0,
-            opts.findIndex((o) => o.value === (state.editing!.option ?? editRow.control.value)),
+            opts.findIndex((o) => o.value === (state.editing!.option ?? control.value)),
           );
           const delta = key.name === "down" || (key.ctrl && key.name === "n") ? 1 : -1;
           state.editing.option = opts[(curIdx + delta + opts.length) % opts.length]!.value;
@@ -3320,7 +3321,7 @@ export class AgyOmpApp {
           return;
         }
         if (key.name === "enter") {
-          const chosen = state.editing.option ?? editRow.control.value;
+          const chosen = state.editing.option ?? control.value;
           state.editing = undefined;
           void this.applyPrefsChange(editRow.id, chosen);
           return;
@@ -3379,9 +3380,10 @@ export class AgyOmpApp {
           return;
         }
         if (focusedRow.control.k === "choice" && focusedRow.control.style !== "menu") {
-          const opts = focusedRow.control.options;
+          const control = focusedRow.control;
+          const opts = control.options;
           if (opts.length > 1) {
-            const idx = Math.max(0, opts.findIndex((o) => o.value === focusedRow.control.value));
+            const idx = Math.max(0, opts.findIndex((o) => o.value === control.value));
             const next = opts[(idx + delta + opts.length) % opts.length]!.value;
             void this.applyPrefsChange(focusedRow.id, next);
             return;
@@ -3399,16 +3401,17 @@ export class AgyOmpApp {
       if (focusedRow.control.k === "switch") {
         void this.applyPrefsChange(focusedRow.id, !focusedRow.control.on);
       } else if (focusedRow.control.k === "choice") {
-        const opts = focusedRow.control.options;
+        const control = focusedRow.control;
+        const opts = control.options;
         const totalChars = opts.reduce((s, o) => s + (o.label ?? o.value).length, 0);
         const isMenu =
-          focusedRow.control.style === "menu" ||
-          (focusedRow.control.style !== "segmented" && (opts.length > 4 || totalChars > 28));
+          control.style === "menu" ||
+          (control.style !== "segmented" && (opts.length > 4 || totalChars > 28));
         if (isMenu) {
-          state.editing = { row: focusedRow.id, option: focusedRow.control.value };
+          state.editing = { row: focusedRow.id, option: control.value };
           this.scheduleRender();
         } else if (opts.length > 1) {
-          const idx = Math.max(0, opts.findIndex((o) => o.value === focusedRow.control.value));
+          const idx = Math.max(0, opts.findIndex((o) => o.value === control.value));
           const next = opts[(idx + 1) % opts.length]!.value;
           void this.applyPrefsChange(focusedRow.id, next);
         }

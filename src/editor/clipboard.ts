@@ -507,6 +507,9 @@ function normalizeFileToken(tok: string): string | null {
       }
       if (process.platform === "win32") {
         p = p.replace(/\//g, "\\");
+      } else if (p.startsWith("//")) {
+        // `file:////tmp/x` (4 slashes) yields pathname `//tmp/x`; normalize for POSIX.
+        p = p.replace(/^\/+/, "/");
       }
       return p;
     } catch {
