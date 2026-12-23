@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   type AgyOrchestratorConfig,
   classifyModelGroup,
@@ -16,6 +16,12 @@ import {
   updateAgyCliSettings,
 } from "./acp/agy-settings.ts";
 import { type AgyQuotaSnapshot, fetchAgyUsage, formatQuotaSummarySeg } from "./acp/agy-usage.ts";
+import {
+  clearPaneRecoveryState,
+  pruneStalePaneRecoveryStates,
+  sanitizePaneId,
+  writePaneRecoveryState,
+} from "./acp/pane-state.ts";
 import {
   isModeConfigOption,
   isYoloModeId,
@@ -123,6 +129,114 @@ export interface AppLaunchOptions {
   agyBinary?: string;
 }
 
+/**
+ * Quotes a CLI argument safely for POSIX shells or Windows command prompts.
+ */
+export function quoteShellArg(
+  value: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (value.length === 0) {
+    return platform === "win32" ? '""' : "''";
+  }
+  if (platform === "win32") {
+    if (/^[A-Za-z0-9_./:\\@%+=,-]+$/.test(value)) return value;
+    return `"${value.replace(/"/g, '\\"')}"`;
+  }
+  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) return value;
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * Builds the CLI argument vector for `agy-omp --resume <sessionId>` while omitting
+ * transient startup flags (`--model`, `--mode`, `--continue`, initial prompt).
+ */
+export function buildResumeArgs(
+  sessionId: string | null | undefined,
+  opts?: Partial<AppLaunchOptions>,
+  env?: { currentCwd?: string },
+): string[] | null {
+  const cleanId = sessionId?.trim();
+  if (!cleanId) return null;
+
+  const args = ["--resume", cleanId];
+
+  if (
+    opts?.cwd &&
+    opts.cwd.trim() &&
+    env?.currentCwd &&
+    resolve(opts.cwd) !== resolve(env.currentCwd)
+  ) {
+    args.push("--cwd", opts.cwd);
+  }
+
+  for (const dir of opts?.addDirs ?? []) {
+    if (dir.trim()) {
+      args.push("--add-dir", dir);
+    }
+  }
+
+  const agent = opts?.agent?.trim();
+  if (agent) {
+    args.push("--agent", agent);
+  }
+  if (opts?.sandbox) {
+    args.push("--sandbox");
+  }
+  if (opts?.skipPermissions) {
+    args.push("--dangerously-skip-permissions");
+  }
+
+  const agyBinary = opts?.agyBinary?.trim();
+  if (agyBinary) {
+    args.push("--agy-bin", agyBinary);
+  }
+
+  return args;
+}
+
+/**
+ * Builds an executable `agy-omp --resume <sessionId>` command preserving
+ * relevant workspace/runtime flags while omitting transient startup flags.
+ */
+export function buildResumeCommand(
+  sessionId: string | null | undefined,
+  opts?: Partial<AppLaunchOptions>,
+  env?: { currentCwd?: string; platform?: NodeJS.Platform },
+): string | null {
+  const args = buildResumeArgs(sessionId, opts, { currentCwd: env?.currentCwd });
+  if (!args) return null;
+  const platform = env?.platform ?? process.platform;
+  return ["agy-omp", ...args]
+    .map((arg, idx) => (idx === 0 ? arg : quoteShellArg(arg, platform)))
+    .join(" ");
+}
+
+export interface ShutdownOptions {
+  preservePaneState?: boolean;
+  printResumeHint?: boolean;
+  exitCode?: number;
+}
+
+/**
+ * Formats the OMP-style resume command hint printed after closing the surface.
+ */
+export function formatExitResumeHint(
+  sessionId: string | null | undefined,
+  opts?: Partial<AppLaunchOptions>,
+  env?: { currentCwd?: string; isTTY?: boolean; platform?: NodeJS.Platform },
+): string | null {
+  const cmd = buildResumeCommand(sessionId, opts, {
+    currentCwd: env?.currentCwd,
+    platform: env?.platform,
+  });
+  if (!cmd) return null;
+  if (env?.isTTY) {
+    return `\n\x1b[2mResume this session with:\x1b[0m\n\x1b[2m${cmd}\x1b[0m\n`;
+  }
+  return `\nResume this session with:\n${cmd}\n`;
+}
+
 interface PendingPermission {
   toolCallId: string;
   options: AcpPermissionOption[];
@@ -176,6 +290,9 @@ export class AgyOmpApp {
 
   // Session & ACP metadata
   private sessionId: string | null = null;
+  private sessionHasTurns = false;
+  private ternPaneId: string | null;
+  private paneStateDir?: string;
   private agentName = "Antigravity";
   private agentVersion = "";
   private logoBlobId: string | null = null;
@@ -238,6 +355,7 @@ export class AgyOmpApp {
 
   constructor(opts: AppLaunchOptions) {
     this.opts = opts;
+    this.ternPaneId = sanitizePaneId(process.env.TERN_PANE);
     this.settings = loadSettings();
     if (opts.skipPermissions) {
       this.yoloMode = true;
@@ -289,8 +407,23 @@ export class AgyOmpApp {
   }
 
   async run(): Promise<void> {
-    process.on("SIGINT", () => this.shutdown());
-    process.on("SIGTERM", () => this.shutdown());
+    process.on("SIGINT", () =>
+      this.shutdown(false, { preservePaneState: false, printResumeHint: true, exitCode: 0 }),
+    );
+    process.on("SIGTERM", () =>
+      this.shutdown(false, { preservePaneState: true, printResumeHint: false, exitCode: 143 }),
+    );
+    if (process.platform !== "win32") {
+      process.on("SIGHUP", () =>
+        this.shutdown(false, { preservePaneState: true, printResumeHint: false, exitCode: 129 }),
+      );
+    }
+    process.stdin.once("end", () =>
+      this.shutdown(false, { preservePaneState: true, printResumeHint: false, exitCode: 129 }),
+    );
+    if (this.ternPaneId) {
+      pruneStalePaneRecoveryStates(undefined, undefined, this.paneStateDir);
+    }
 
     // 1. Open OMP-role TSP surface (`acp`), upload Antigravity SVG logo blob, render frame 1, focus composer
     this.tsp.start({
@@ -337,17 +470,21 @@ export class AgyOmpApp {
       let sessionRes: AcpNewSessionResult;
       if (this.opts.resumeSessionId) {
         sessionRes = await this.acp.loadSession(this.opts.resumeSessionId, this.opts.cwd);
+        this.sessionHasTurns = true;
       } else if (this.opts.continueLatest) {
         const listed = await this.acp.listSessions(this.opts.cwd).catch(() => ({ sessions: [] }));
         const latest = listed.sessions[0];
         sessionRes = latest
           ? await this.acp.loadSession(latest.sessionId, this.opts.cwd)
           : await this.acp.newSession(this.opts.cwd, this.opts.addDirs);
+        this.sessionHasTurns = Boolean(latest);
       } else {
         sessionRes = await this.acp.newSession(this.opts.cwd, this.opts.addDirs);
+        this.sessionHasTurns = false;
       }
 
       this.applySessionState(sessionRes);
+      this.syncPaneRecoveryState();
       this.connecting = false;
       this.connectionError = null;
 
@@ -379,7 +516,7 @@ export class AgyOmpApp {
     }
   }
 
-  shutdown(keepTranscript = false): void {
+  shutdown(keepTranscript = false, options: ShutdownOptions = {}): void {
     if (this.disposed) return;
     this.disposed = true;
     if (this.toastTimer) {
@@ -390,10 +527,59 @@ export class AgyOmpApp {
       this.pendingPermission.resolve({ outcome: "cancelled" });
       this.pendingPermission = null;
     }
+    if (!options.preservePaneState && this.ternPaneId) {
+      clearPaneRecoveryState(this.ternPaneId, this.paneStateDir);
+    }
     this.tsp.setProgramStatus("idle");
     this.acp.stop();
     this.tsp.close(keepTranscript);
-    process.exit(0);
+    if (options.printResumeHint !== false) {
+      this.printExitResumeHint();
+    }
+    process.exit(options.exitCode ?? 0);
+  }
+
+  private syncPaneRecoveryState(): void {
+    if (!this.ternPaneId) return;
+    if (this.sessionId && this.sessionHasTurns) {
+      const resumeArgs = buildResumeArgs(this.sessionId, this.opts, {
+        currentCwd: this.opts.cwd,
+      });
+      const resumeCommand = buildResumeCommand(this.sessionId, this.opts, {
+        currentCwd: this.opts.cwd,
+      });
+      if (resumeArgs && resumeCommand) {
+        writePaneRecoveryState(
+          {
+            version: 1,
+            pane: this.ternPaneId,
+            sessionId: this.sessionId,
+            cwd: this.opts.cwd,
+            resumeCommand,
+            resumeArgs,
+            pid: process.pid,
+            updatedAt: Date.now(),
+          },
+          this.paneStateDir,
+        );
+      }
+    } else {
+      clearPaneRecoveryState(this.ternPaneId, this.paneStateDir);
+    }
+  }
+
+  private printExitResumeHint(): void {
+    if (!this.sessionId || !this.sessionHasTurns) return;
+    const hint = formatExitResumeHint(this.sessionId, this.opts, {
+      currentCwd: process.cwd(),
+      isTTY: Boolean(process.stdout.isTTY),
+    });
+    if (!hint) return;
+    try {
+      process.stdout.write(hint);
+    } catch {
+      // ignore EPIPE during teardown
+    }
   }
 
   private handleNoTsp(): void {
@@ -758,7 +944,8 @@ export class AgyOmpApp {
     const prevSessionId = this.sessionId;
     const prevModelId = this.getCurrentModelId();
     const prevModeId = this.getCurrentModeId();
-    const hasTurns = this.items.some((it) => it.kind === "prompt" || it.kind === "reply");
+    const hasTurns =
+      this.sessionHasTurns || this.items.some((it) => it.kind === "prompt" || it.kind === "reply");
 
     try {
       await this.acp.closeSession(prevSessionId);
@@ -766,6 +953,8 @@ export class AgyOmpApp {
         ? await this.acp.loadSession(prevSessionId, this.opts.cwd)
         : await this.acp.newSession(this.opts.cwd, this.opts.addDirs);
       this.applySessionState(res);
+      this.sessionHasTurns = hasTurns;
+      this.syncPaneRecoveryState();
 
       if (prevModelId) {
         await this.selectModel(prevModelId, false).catch(() => {});
@@ -810,6 +999,10 @@ export class AgyOmpApp {
     switch (update.sessionUpdate) {
       case "user_message_chunk": {
         if (update.content.type === "image" && update.content.data && update.content.mimeType && !this.busy) {
+          if (!this.sessionHasTurns) {
+            this.sessionHasTurns = true;
+            this.syncPaneRecoveryState();
+          }
           const bytes = new Uint8Array(Buffer.from(update.content.data, "base64"));
           const mimeType = update.content.mimeType as SupportedImageMime;
           const blobId = this.tsp.sendBlob(mimeType, bytes);
@@ -838,6 +1031,10 @@ export class AgyOmpApp {
         }
         const txt = extractBlockText(update.content);
         if (!txt || this.busy) break;
+        if (!this.sessionHasTurns) {
+          this.sessionHasTurns = true;
+          this.syncPaneRecoveryState();
+        }
         const last = this.items[this.items.length - 1];
         if (last && last.kind === "prompt") {
           last.text += txt;
@@ -880,6 +1077,10 @@ export class AgyOmpApp {
       case "agent_message_chunk": {
         const txt = extractBlockText(update.content);
         if (!txt) break;
+        if (!this.sessionHasTurns) {
+          this.sessionHasTurns = true;
+          this.syncPaneRecoveryState();
+        }
         this.finishOpenThoughts();
         this.workingLabel = "Responding";
         this.recordStreamChars(txt.length, now);
@@ -1652,6 +1853,8 @@ export class AgyOmpApp {
     images: AttachedImage[] = [],
   ): Promise<void> {
     if (!this.sessionId) return;
+    this.sessionHasTurns = true;
+    this.syncPaneRecoveryState();
 
     this.items.push({
       id: this.nextId("e"),
@@ -1746,6 +1949,8 @@ export class AgyOmpApp {
       }
       const res = await this.acp.newSession(this.opts.cwd, this.opts.addDirs);
       this.applySessionState(res);
+      this.sessionHasTurns = false;
+      this.syncPaneRecoveryState();
       if (prevModelId) {
         await this.selectModel(prevModelId, false).catch(() => {});
       }
@@ -1807,6 +2012,8 @@ export class AgyOmpApp {
       if (targetMode) {
         await this.selectMode(targetMode, false).catch(() => {});
       }
+      this.sessionHasTurns = true;
+      this.syncPaneRecoveryState();
       this.showToast("success", "Session forked", res.sessionId);
     } catch (err) {
       this.addNotice("error", "Failed to fork session", String(err));
@@ -1842,6 +2049,8 @@ export class AgyOmpApp {
       if (targetMode) {
         await this.selectMode(targetMode, false).catch(() => {});
       }
+      this.sessionHasTurns = true;
+      this.syncPaneRecoveryState();
       this.finishOpenThoughts();
       this.finishOpenText();
       this.showToast("info", "Session resumed", sessionId);
