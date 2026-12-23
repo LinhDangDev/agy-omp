@@ -15,7 +15,7 @@ import {
   resolveAcpModelTarget,
   updateAgyCliSettings,
 } from "./acp/agy-settings.ts";
-import { type AgyQuotaSnapshot, fetchAgyUsage } from "./acp/agy-usage.ts";
+import { type AgyQuotaSnapshot, fetchAgyUsage, formatQuotaSummarySeg } from "./acp/agy-usage.ts";
 import { AcpClient } from "./acp/client.ts";
 import type {
   AcpAvailableCommand,
@@ -2583,7 +2583,12 @@ export class AgyOmpApp {
         else if (ent.name === "mode") value = this.getModeLabel();
         else if (ent.name === "effort") value = this.getEffortLabel() ?? undefined;
         else if (ent.name === "skills") value = `${skillCount} skills`;
-        else value = m.isRecent ? "Recent" : badgeByCat[ent.category];
+        else if (ent.name === "usage") {
+          value =
+            this.quota && this.quota.groups.length > 0
+              ? formatQuotaSummarySeg(this.quota, this.getModelLabel())?.text
+              : undefined;
+        } else value = m.isRecent ? "Recent" : badgeByCat[ent.category];
 
         return {
           id: `cmd:${ent.name}`,
