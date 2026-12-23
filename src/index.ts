@@ -57,7 +57,7 @@ function printHelp(): void {
       "  -c, --continue                  Continue most recent Antigravity session",
       "  -r, --resume <id>               Resume a specific Antigravity session ID",
       "  --model <id>                    Initial model ID",
-      "  --mode <id>                     Initial execution mode (default|plan|accept-edits|auto)",
+      "  --mode <id>                     Initial execution mode (default|plan|accept-edits|auto|yolo)",
       "  --cwd <dir>                     Workspace directory (default: current directory)",
       "  --add-dir <dir>                 Add extra workspace directory (repeatable)",
       "  --agent <name>                  Antigravity agent profile",

@@ -6,6 +6,10 @@ import {
   ORCHESTRATOR_PRESETS,
 } from "../acp/agy-settings.ts";
 import {
+  YOLO_MODE_ID,
+  YOLO_MODE_LABEL,
+} from "../acp/omp-settings.ts";
+import {
   type AcpConfigOption,
   type AcpLegacyModelState,
   type AcpSessionModeState,
@@ -206,26 +210,67 @@ function buildModelChoices(ctx: PrefsBuildContext): PrefsChoiceOption[] {
   return [{ value: fallbackVal, label: ctx.modelLabel || fallbackVal }];
 }
 
+const COMPACT_MODE_DETAILS: Record<string, string> = {
+  default: "Ask before edits & tools",
+  "accept-edits": "Auto-approve file edits",
+  auto: "Auto-approve safe actions",
+  plan: "Read-only planning mode",
+  [YOLO_MODE_ID]: "Auto-approve all tools",
+};
+
+function formatPrefsModeDetail(
+  modeId: string,
+  rawDescription?: string | null,
+): string | undefined {
+  const compact = COMPACT_MODE_DETAILS[modeId.trim().toLowerCase()];
+  if (compact) return compact;
+  if (!rawDescription) return undefined;
+  const single = rawDescription.replace(/\s+/g, " ").trim();
+  if (!single) return undefined;
+  return single.length <= 26 ? single : `${single.slice(0, 25).trimEnd()}…`;
+}
+
 function buildModeChoices(ctx: PrefsBuildContext): PrefsChoiceOption[] {
+  const choices: PrefsChoiceOption[] = [];
   const modeOpt = ctx.configOptions.find(isModeConfig);
   if (modeOpt && modeOpt.type === "select") {
     const flat = flattenConfigOptions(modeOpt.options);
-    if (flat.length > 0) {
-      return flat.map((o) => ({
+    for (const o of flat) {
+      const detail = formatPrefsModeDetail(o.value, o.description);
+      choices.push({
         value: o.value,
         label: o.name,
-        ...(o.description ? { detail: o.description } : {}),
-      }));
+        ...(detail ? { detail } : {}),
+      });
     }
   }
-  if (ctx.modes && ctx.modes.availableModes.length > 0) {
-    return ctx.modes.availableModes.map((m) => ({
-      value: m.id,
-      label: m.name,
-      ...(m.description ? { detail: m.description } : {}),
-    }));
+  if (choices.length === 0 && ctx.modes && ctx.modes.availableModes.length > 0) {
+    for (const m of ctx.modes.availableModes) {
+      const detail = formatPrefsModeDetail(m.id, m.description);
+      choices.push({
+        value: m.id,
+        label: m.name,
+        ...(detail ? { detail } : {}),
+      });
+    }
   }
-  return [{ value: "default", label: "Default" }];
+  if (choices.length === 0) {
+    const detail = formatPrefsModeDetail("default");
+    choices.push({
+      value: "default",
+      label: "Default",
+      ...(detail ? { detail } : {}),
+    });
+  }
+  if (!choices.some((c) => c.value.toLowerCase() === YOLO_MODE_ID)) {
+    const detail = formatPrefsModeDetail(YOLO_MODE_ID);
+    choices.push({
+      value: YOLO_MODE_ID,
+      label: YOLO_MODE_LABEL,
+      ...(detail ? { detail } : {}),
+    });
+  }
+  return choices;
 }
 
 function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
@@ -395,20 +440,6 @@ export function buildPrefsSections(ctx: PrefsBuildContext): PrefsSectionDef[] {
     page: "session",
     rows: [
       {
-        id: "mode",
-        label: "Execution mode",
-        hint: "Controls how Antigravity edits files and requests tool permissions",
-        ...(modeChoices.length <= 1 && !ctx.configOptions.some(isModeConfig) && !(ctx.modes?.availableModes.length)
-          ? { disabled: "Antigravity ACP has not advertised additional modes" }
-          : {}),
-        control: {
-          k: "choice",
-          value: currentModeVal,
-          options: modeChoices,
-          style: "auto",
-        },
-      },
-      {
         id: "ui:permissionStyle",
         label: "Permission prompts",
         hint: "Inline renders approval scopes directly inside the tool card like OMP",
@@ -422,6 +453,20 @@ export function buildPrefsSections(ctx: PrefsBuildContext): PrefsSectionDef[] {
             { value: "modal", label: "Bottom modal", detail: "Show modal overlay above dock" },
           ],
           style: "segmented",
+        },
+      },
+      {
+        id: "mode",
+        label: "Execution mode",
+        hint: "Controls how Antigravity edits files and requests tool permissions",
+        ...(modeChoices.length <= 1 && !ctx.configOptions.some(isModeConfig) && !(ctx.modes?.availableModes.length)
+          ? { disabled: "Antigravity ACP has not advertised additional modes" }
+          : {}),
+        control: {
+          k: "choice",
+          value: currentModeVal,
+          options: modeChoices,
+          style: "menu",
         },
       },
     ],
@@ -464,7 +509,7 @@ export function buildPrefsSections(ctx: PrefsBuildContext): PrefsSectionDef[] {
             k: "choice",
             value: String(opt.currentValue),
             options,
-            style: "auto",
+            style: "menu",
           },
         };
       }),

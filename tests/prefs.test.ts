@@ -184,6 +184,28 @@ describe("Native OMP Prefs Builder", () => {
     expect(sections.map((s) => s.id)).toEqual(["execution", "acp-extra"]);
     // Without a search query, sections belong to the active page without page badges
     expect(sections[0]?.page).toBeUndefined();
+    expect(sections[0]?.rows.map((r) => r.id)).toEqual(["ui:permissionStyle", "mode"]);
+    const modeRow = sections[0]?.rows.find((r) => r.id === "mode");
+    expect(modeRow?.control.k).toBe("choice");
+    if (modeRow?.control.k === "choice") {
+      expect(modeRow.control.style).toBe("menu");
+      expect(modeRow.control.options.map((o) => o.value)).toEqual(["default", "plan", "yolo"]);
+      for (const opt of modeRow.control.options) {
+        if (opt.detail) {
+          expect(opt.detail).not.toContain("\n");
+          expect(opt.detail.length).toBeLessThanOrEqual(28);
+        }
+      }
+    }
+
+    const yoloRows = getVisiblePrefsRows(
+      { page: "session", query: "", cursor: 0, focus: null },
+      makePrefsContext({ modeId: "yolo" }),
+    );
+    const yoloModeRow = yoloRows.find((r) => r.id === "mode");
+    if (yoloModeRow?.control.k === "choice") {
+      expect(yoloModeRow.control.value).toBe("yolo");
+    }
 
     // Verify ACP extra options exclude duplicate model/mode/thought_level options
     const acpExtraRows = sections[1]?.rows ?? [];
