@@ -1,5 +1,14 @@
 # agy-omp
 
+<p align="center">
+  <a href="https://github.com/LinhDangDev/agy-omp/stargazers"><img src="https://img.shields.io/github/stars/LinhDangDev/agy-omp?style=flat-square&logo=github&label=Stars" alt="GitHub stars"></a>
+  <a href="https://github.com/LinhDangDev/agy-omp/graphs/contributors"><img src="https://img.shields.io/github/contributors/LinhDangDev/agy-omp?style=flat-square&logo=github&label=Contributors" alt="GitHub contributors"></a>
+  <a href="https://github.com/LinhDangDev/agy-omp/network/members"><img src="https://img.shields.io/github/forks/LinhDangDev/agy-omp?style=flat-square&logo=github&label=Forks" alt="GitHub forks"></a>
+  <a href="https://github.com/LinhDangDev/agy-omp/issues"><img src="https://img.shields.io/github/issues/LinhDangDev/agy-omp?style=flat-square&logo=github&label=Issues" alt="GitHub issues"></a>
+  <img src="https://img.shields.io/github/license/LinhDangDev/agy-omp?style=flat-square&label=License" alt="MIT License">
+  <img src="https://img.shields.io/github/last-commit/LinhDangDev/agy-omp?style=flat-square&logo=github&label=Last%20commit" alt="Last commit">
+</p>
+
 OMP-style **Tern Surface Protocol (TSP)** UI and transparent **ACP stdio proxy** for **Google Antigravity** (`agy acp --process-per-session`).
 
 Uses Tern's native `omp.editor`, `omp.working`, `omp.welcome`, `omp.user`, `omp.assistant`, `omp.thinking`, `omp.run`, `omp.overlay.permission`, `omp.autocomplete`, and `omp.overlay.hotkeys` TSP roles (matching `tern acp` layout, Fold Work, Fold Thinking, `+A -R` diff review, composer-anchored pickers, OSC 7501/9;4 status, SVG logo blob upload, and native IME editing).
@@ -105,6 +114,26 @@ You can bind any preferred shortcuts to these commands in **Settings › Keyboar
 cd agy-omp
 bun test
 ```
+
+## Contributors
+
+Thanks to everyone who has contributed to agy-omp!
+
+<a href="https://github.com/LinhDangDev/agy-omp/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=LinhDangDev/agy-omp" alt="agy-omp contributors" />
+</a>
+
+Made with [contrib.rocks](https://contrib.rocks).
+
+## Star History
+
+<a href="https://star-history.com/#LinhDangDev/agy-omp&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=linhdangdev/agy-omp&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=linhdangdev/agy-omp&type=Date" />
+    <img alt="Star history chart for agy-omp" src="https://api.star-history.com/svg?repos=linhdangdev/agy-omp&type=Date" />
+  </picture>
+</a>
 
 ## License
 
