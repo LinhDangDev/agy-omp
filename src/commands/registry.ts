@@ -88,6 +88,7 @@ export const BUILTIN_COMMANDS: Array<{
   { name: "copy", detail: "Copy the last answer to the clipboard", icon: "copy", instant: true },
   { name: "clear", detail: "Clear visible transcript (keeps active session)", icon: "trash", instant: true },
   { name: "context", detail: "Inspect context window, model, orchestrator & session info", icon: "chart", instant: true, aliases: ["ctx", "status"], shortcut: ["alt", "i"] },
+  { name: "usage", detail: "Show 5-hour & weekly Google Antigravity account quota usage", icon: "chart", instant: true, aliases: ["quota"], shortcut: ["alt", "u"] },
   { name: "settings", detail: "Open Antigravity & Orchestrator settings", icon: "gear", instant: true, aliases: ["config"] },
   { name: "help", detail: "Show commands, skills, and keyboard shortcuts", icon: "help", instant: true, shortcut: ["?"] },
   { name: "quit", detail: "Exit agy-omp cleanly", icon: "log-out", instant: true, aliases: ["exit"] },
