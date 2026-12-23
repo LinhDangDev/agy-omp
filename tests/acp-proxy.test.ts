@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildEnrichedConfigOptions,
+  buildEnrichedLegacyModes,
   buildTernAvailableCommands,
   ORCH_EXECUTOR_CONFIG_ID,
   ORCH_PLANNER_CONFIG_ID,
@@ -55,7 +56,17 @@ describe("AgyAcpProxy helpers for Tern native ACP", () => {
           { value: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
         ],
       },
-      { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [] },
+      {
+        id: "mode",
+        name: "Mode",
+        category: "mode",
+        type: "select",
+        currentValue: "default",
+        options: [
+          { value: "default", name: "Default" },
+          { value: "auto", name: "Auto" },
+        ],
+      },
     ];
 
     const orchEnriched = buildEnrichedConfigOptions(baseOrch, legacyModels, {
@@ -70,6 +81,40 @@ describe("AgyAcpProxy helpers for Tern native ACP", () => {
       "mode",
     ]);
     expect(orchEnriched.find((o) => o.id === ORCH_PRESET_CONFIG_ID)?.currentValue).toBe("neon-balanced");
+
+    const modeOpt = orchEnriched.find((o) => o.id === "mode");
+    expect(modeOpt?.currentValue).toBe("default");
+    expect((modeOpt?.options as Array<{ value: string }>)?.map((o) => o.value)).toEqual([
+      "default",
+      "auto",
+      "yolo",
+    ]);
+    // Input rawConfigOptions must never be mutated
+    expect((baseOrch[1]?.options as Array<{ value: string }>)?.map((o) => o.value)).toEqual([
+      "default",
+      "auto",
+    ]);
+
+    const yoloEnriched = buildEnrichedConfigOptions(
+      baseOrch,
+      legacyModels,
+      { planner: "Gemini 4 Neon (High)", executor: "Gemini 4 Hydrogen (High)" },
+      true,
+    );
+    expect(yoloEnriched.find((o) => o.id === "mode")?.currentValue).toBe("yolo");
+
+    const enrichedModes = buildEnrichedLegacyModes(
+      {
+        currentModeId: "auto",
+        availableModes: [
+          { id: "default", name: "Default" },
+          { id: "auto", name: "Auto" },
+        ],
+      },
+      true,
+    );
+    expect(enrichedModes?.currentModeId).toBe("yolo");
+    expect(enrichedModes?.availableModes.map((m) => m.id)).toEqual(["default", "auto", "yolo"]);
   });
 
   test("transforms available_commands_update with deduplication, source tags, flag hints, and /orch + /skills", () => {
@@ -94,6 +139,7 @@ describe("AgyAcpProxy helpers for Tern native ACP", () => {
     expect(names[0]).toBe("orch");
     expect(names[1]).toBe("skills");
     expect(names[2]).toBe("usage");
+    expect(names[3]).toBe("yolo");
     expect(names).toContain("ck:cook");
     expect(names).not.toContain("ck-cook");
     expect(names).toContain("local-audit");
@@ -136,6 +182,18 @@ describe("AgyAcpProxy helpers for Tern native ACP", () => {
     expect(rewritePromptBlocks([{ type: "text", text: "/quota" }], reg).localCommand).toEqual({
       cmd: "usage",
       arg: "",
+    });
+    expect(rewritePromptBlocks([{ type: "text", text: "/yolo" }], reg).localCommand).toEqual({
+      cmd: "yolo",
+      arg: "",
+    });
+    expect(rewritePromptBlocks([{ type: "text", text: "/yolo on" }], reg).localCommand).toEqual({
+      cmd: "yolo",
+      arg: "on",
+    });
+    expect(rewritePromptBlocks([{ type: "text", text: "/yolo status" }], reg).localCommand).toEqual({
+      cmd: "yolo",
+      arg: "status",
     });
 
     const rw1 = rewritePromptBlocks([{ type: "text", text: "/skill:cook --tdd add tests" }], reg);
