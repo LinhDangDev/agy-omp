@@ -60,9 +60,10 @@ Or invoke directly without linking:
 
 What the proxy adds on top of `agy acp`:
 - **Orchestrator config dropdowns** (`Planner`, `Worker / Executor`, and `Presets`) surfaced natively in Tern's ACP UI, synced atomically with `~/.gemini/antigravity-cli/settings.json` with transparent worker reload.
-- **Default model auto-sync** on `session/new`.
+- **Default model & mode auto-sync**: syncs default model with `agy` `settings.json` on `session/new` and remembers your selected execution `defaultMode` (including virtual `YOLO` mode) in `${XDG_CONFIG_HOME:-~/.config}/agy-omp/settings.json` across new/resumed sessions.
+- **Virtual YOLO mode**: surfaces `YOLO` in Tern's Mode dropdown and adds `/yolo` (`[on | off | status]`), switching the backing ACP mode to `auto` and auto-approving `session/request_permission` prompts in the proxy.
 - **Clean `/` autocomplete**: deduplicates `ck:*` / `ck-*` skills, trims multi-line descriptions to single-line hints, adds `--flag` hints, and merges local skills (`~/.omp/agent/skills`, `.claude/skills`, `.agents/skills`).
-- **Zero-token local commands**: `/orch`, `/skills`, and `/usage` (live 5h & weekly Antigravity quota table) execute locally in the proxy.
+- **Zero-token local commands**: `/orch`, `/skills`, `/usage` (live 5h & weekly Antigravity quota table), and `/yolo` execute locally in the proxy.
 
 ### 2. Standalone OMP-style TSP UI (`agy-omp`) + Tern Launcher Plugin
 
@@ -91,7 +92,8 @@ You can bind any preferred shortcuts to these commands in **Settings › Keyboar
 | `/skills` (`/skill`) or `Alt+S` / `Ctrl+K` | Full searchable modal browser for all skills (Recent, Project, ClaudeKit `ck:*`, OMP, Antigravity plugins) |
 | `/skill:<name>` or `/<skill>` | Invoke skills at start or inline mid-prompt (auto-deduplicates `ck:*`/`ck-*`, resolves local/OMP `SKILL.md`) |
 | `--<flag>` after slash command | OMP-style flag autocomplete for skills (e.g. `/ck:cook --tdd --fast`, `/ck:plan --hard --html`) |
-| `/mode` or `Alt+M` | Switch/cycle execution mode (`Default`, `Accept edits`, `Auto`, `Plan`) |
+| `/mode` or `Alt+M` | Switch/cycle execution mode (`Default`, `Accept edits`, `Auto`, `Plan`, `YOLO`) — remembered across sessions in `${XDG_CONFIG_HOME:-~/.config}/agy-omp/settings.json` |
+| `/yolo` | Toggle virtual **YOLO** mode (`on` / `off` / `status`) — auto-approves all tool permissions |
 | `/effort` or `Shift+Tab` / `Alt+T` | Cycle or pick thinking / reasoning effort level (`Low`, `Medium`, `High`, `Extra`) |
 | `/usage` (`/quota`) or `Alt+U` | Fetch on demand and show 5-hour & weekly Google Antigravity account quota usage (also shown in composer bar once fetched) |
 | `/sessions` (`/resume`) / `/fork` | Browse & resume previous sessions (with folder scope toggle), or fork current conversation |

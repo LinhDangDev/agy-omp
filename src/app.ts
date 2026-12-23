@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,13 +15,26 @@ import {
   resolveAcpModelTarget,
   updateAgyCliSettings,
 } from "./acp/agy-settings.ts";
-import { type AgyQuotaSnapshot, fetchAgyUsage } from "./acp/agy-usage.ts";
+import { type AgyQuotaSnapshot, fetchAgyUsage, formatQuotaSummarySeg } from "./acp/agy-usage.ts";
 import {
   clearPaneRecoveryState,
   pruneStalePaneRecoveryStates,
   sanitizePaneId,
   writePaneRecoveryState,
 } from "./acp/pane-state.ts";
+import {
+  isModeConfigOption,
+  isYoloModeId,
+  pickAutoApproveOption,
+  readOmpSettings,
+  resolveCanonicalModeId,
+  resolveYoloBackingMode,
+  saveDefaultMode,
+  updateOmpSettings,
+  YOLO_MODE_DESCRIPTION,
+  YOLO_MODE_ID,
+  YOLO_MODE_LABEL,
+} from "./acp/omp-settings.ts";
 import { AcpClient } from "./acp/client.ts";
 import type {
   AcpAvailableCommand,
@@ -237,8 +250,6 @@ interface QueuedPrompt {
   images?: AttachedImage[];
 }
 
-const SETTINGS_FILE = join(homedir(), ".agy-omp-settings.json");
-
 const DEFAULT_SETTINGS: UiSettings = {
   diffMode: "auto",
   foldThinking: false,
@@ -289,6 +300,8 @@ export class AgyOmpApp {
   private connectionError: string | null = null;
   private configOptions: AcpConfigOption[] = [];
   private modes: AcpSessionModeState | null = null;
+  private yoloMode = false;
+  private lastNonYoloModeId = "default";
   private legacyModels: AcpLegacyModelState | null = null;
   private availableCommands: AcpAvailableCommand[] = [];
   private usage: AcpUsageUpdate | null = null;
@@ -344,6 +357,9 @@ export class AgyOmpApp {
     this.opts = opts;
     this.ternPaneId = sanitizePaneId(process.env.TERN_PANE);
     this.settings = loadSettings();
+    if (opts.skipPermissions) {
+      this.yoloMode = true;
+    }
     this.commands = new CommandRegistry(this.settings.recentCommands ?? []);
     const agyCliSettings = readAgyCliSettings();
     this.savedAgyModel = typeof agyCliSettings.model === "string" ? agyCliSettings.model : undefined;
@@ -452,7 +468,6 @@ export class AgyOmpApp {
       }
 
       let sessionRes: AcpNewSessionResult;
-      const isResuming = Boolean(this.opts.resumeSessionId || this.opts.continueLatest);
       if (this.opts.resumeSessionId) {
         sessionRes = await this.acp.loadSession(this.opts.resumeSessionId, this.opts.cwd);
         this.sessionHasTurns = true;
@@ -475,11 +490,15 @@ export class AgyOmpApp {
 
       if (this.opts.initialModel) {
         await this.selectModel(this.opts.initialModel, false).catch(() => {});
-      } else if (!isResuming && this.settings.syncAgySettings !== false && this.savedAgyModel) {
+      } else if (this.settings.syncAgySettings !== false && this.savedAgyModel) {
         await this.selectModel(this.savedAgyModel, false).catch(() => {});
       }
-      if (this.opts.initialMode) {
-        await this.selectMode(this.opts.initialMode).catch(() => {});
+      const targetMode =
+        this.opts.initialMode ??
+        (this.opts.skipPermissions ? YOLO_MODE_ID : undefined) ??
+        this.settings.defaultMode;
+      if (targetMode) {
+        await this.selectMode(targetMode, false).catch(() => {});
       }
 
       this.emitProgramStatus("idle");
@@ -609,10 +628,7 @@ export class AgyOmpApp {
   }
 
   private getModeConfigOption(): AcpConfigOption | undefined {
-    return (
-      this.configOptions.find((o) => o.category === "mode") ??
-      this.configOptions.find((o) => /^mode$/i.test(o.id) && o.type === "select")
-    );
+    return this.configOptions.find(isModeConfigOption);
   }
 
   private getEffortConfigOption(): AcpConfigOption | undefined {
@@ -639,6 +655,7 @@ export class AgyOmpApp {
   }
 
   private getModeLabel(): string {
+    if (this.yoloMode) return YOLO_MODE_LABEL;
     const opt = this.getModeConfigOption();
     if (opt && opt.type === "select") {
       const flat = flattenConfigOptions(opt.options);
@@ -670,10 +687,15 @@ export class AgyOmpApp {
     return this.legacyModels?.currentModelId ?? "";
   }
 
-  private getCurrentModeId(): string {
+  private getUpstreamModeId(): string {
     const opt = this.getModeConfigOption();
     if (opt && opt.type === "select") return String(opt.currentValue);
     return this.modes?.currentModeId ?? "default";
+  }
+
+  private getCurrentModeId(): string {
+    if (this.yoloMode) return YOLO_MODE_ID;
+    return this.getUpstreamModeId();
   }
 
   private isOrchestratorActive(): boolean {
@@ -728,7 +750,7 @@ export class AgyOmpApp {
     this.scheduleRender();
   }
 
-  private async selectMode(modeId: string): Promise<void> {
+  private async setUpstreamMode(modeId: string): Promise<void> {
     if (!this.sessionId) return;
     const opt = this.getModeConfigOption();
     if (opt) {
@@ -738,6 +760,68 @@ export class AgyOmpApp {
     } else if (this.modes) {
       await this.acp.setMode(this.sessionId, modeId);
       this.modes.currentModeId = modeId;
+    }
+  }
+
+  private async selectMode(modeId: string, persist = true): Promise<void> {
+    const target = resolveCanonicalModeId(modeId, this.configOptions, this.modes?.availableModes);
+    if (!target) return;
+
+    if (isYoloModeId(target)) {
+      const currentUpstream = this.getUpstreamModeId();
+      if (currentUpstream && currentUpstream.toLowerCase() !== "plan") {
+        this.lastNonYoloModeId = currentUpstream;
+      }
+      this.yoloMode = true;
+
+      if (this.sessionId) {
+        const backing = resolveYoloBackingMode(this.configOptions, this.modes?.availableModes);
+        if (backing && currentUpstream !== backing) {
+          await this.setUpstreamMode(backing);
+        }
+      }
+
+      if (this.pendingPermission) {
+        const chosen = pickAutoApproveOption(this.pendingPermission.options);
+        if (chosen) {
+          this.resolvePermission("option", chosen.optionId);
+        }
+      }
+
+      if (persist) {
+        this.settings.defaultMode = YOLO_MODE_ID;
+        saveDefaultMode(YOLO_MODE_ID);
+        this.showToast("warning", "YOLO mode enabled", "Auto-approving all tool permissions");
+      }
+      this.scheduleRender();
+      return;
+    }
+
+    const wasYolo = this.yoloMode;
+    this.yoloMode = false;
+
+    if (this.sessionId) {
+      await this.setUpstreamMode(target);
+    }
+
+    if (target.toLowerCase() !== "plan") {
+      this.lastNonYoloModeId = target;
+    }
+
+    if (persist) {
+      this.settings.defaultMode = target;
+      saveDefaultMode(target);
+      if (wasYolo) {
+        if (this.opts.skipPermissions) {
+          this.showToast(
+            "warning",
+            "YOLO UI disabled",
+            "Launched with --dangerously-skip-permissions; restart without it to require prompts",
+          );
+        } else {
+          this.showToast("info", "YOLO mode disabled", `Switched to ${this.getModeLabel()}`);
+        }
+      }
     }
     this.scheduleRender();
   }
@@ -875,8 +959,11 @@ export class AgyOmpApp {
       if (prevModelId) {
         await this.selectModel(prevModelId, false).catch(() => {});
       }
-      if (prevModeId && prevModeId !== "default") {
-        await this.selectMode(prevModeId).catch(() => {});
+      if (
+        prevModeId &&
+        (isYoloModeId(prevModeId) || prevModeId !== this.getUpstreamModeId())
+      ) {
+        await this.selectMode(prevModeId, false).catch(() => {});
       }
 
       const detail =
@@ -1056,11 +1143,17 @@ export class AgyOmpApp {
         if (this.modes) this.modes.currentModeId = update.currentModeId;
         const opt = this.getModeConfigOption();
         if (opt) opt.currentValue = update.currentModeId;
+        if (this.yoloMode && update.currentModeId.toLowerCase() === "plan") {
+          this.yoloMode = false;
+        }
         break;
       }
 
       case "config_option_update": {
         this.configOptions = update.configOptions ?? [];
+        if (this.yoloMode && this.getUpstreamModeId().toLowerCase() === "plan") {
+          this.yoloMode = false;
+        }
         break;
       }
 
@@ -1220,6 +1313,22 @@ export class AgyOmpApp {
     const now = Date.now();
     this.upsertToolCall({ ...params.toolCall, status: "in_progress" }, now);
     const tool = this.toolsByCallId.get(params.toolCall.toolCallId)!;
+
+    if (this.yoloMode || this.opts.skipPermissions) {
+      const chosen = pickAutoApproveOption(params.options);
+      if (chosen) {
+        tool.pendingApproval = undefined;
+        tool.approved =
+          chosen.kind === "allow_always"
+            ? "always"
+            : chosen.name.toLowerCase().includes("session")
+              ? "session"
+              : "once";
+        this.scheduleRender();
+        return Promise.resolve({ outcome: "selected", optionId: chosen.optionId });
+      }
+    }
+
     const overlay = buildPermissionDataFromToolCall(params.toolCall, tool, params.options);
 
     const allowOpts = params.options.filter(
@@ -1633,6 +1742,32 @@ export class AgyOmpApp {
         }
         return true;
 
+      case "yolo": {
+        const sub = arg.trim().toLowerCase();
+        if (sub === "status") {
+          this.addNotice(
+            this.yoloMode ? "warning" : "info",
+            `YOLO mode is ${this.yoloMode ? "ON" : "OFF"}`,
+            `Current mode: ${this.getModeLabel()} · saved default: ${this.settings.defaultMode ?? "none"}`,
+          );
+        } else if (sub === "on" || sub === "enable" || (!sub && !this.yoloMode)) {
+          await this.selectMode(YOLO_MODE_ID).catch((e) =>
+            this.addNotice("error", "Failed to enable YOLO mode", String(e)),
+          );
+        } else if (sub === "off" || sub === "disable" || (!sub && this.yoloMode)) {
+          const fallback =
+            this.lastNonYoloModeId && !isYoloModeId(this.lastNonYoloModeId)
+              ? this.lastNonYoloModeId
+              : "default";
+          await this.selectMode(fallback).catch((e) =>
+            this.addNotice("error", "Failed to disable YOLO mode", String(e)),
+          );
+        } else {
+          this.addNotice("warning", "Usage: /yolo [on | off | status]");
+        }
+        return true;
+      }
+
       case "effort":
         if (arg) {
           await this.selectEffort(arg).catch((e) =>
@@ -1807,6 +1942,7 @@ export class AgyOmpApp {
   private async startNewSession(): Promise<void> {
     const prevId = this.sessionId;
     const prevModelId = this.getCurrentModelId();
+    const targetMode = this.settings.defaultMode ?? this.getCurrentModeId();
     try {
       if (prevId) {
         await this.acp.closeSession(prevId);
@@ -1817,6 +1953,9 @@ export class AgyOmpApp {
       this.syncPaneRecoveryState();
       if (prevModelId) {
         await this.selectModel(prevModelId, false).catch(() => {});
+      }
+      if (targetMode) {
+        await this.selectMode(targetMode, false).catch(() => {});
       }
       this.items = [];
       this.activeThoughtItem = null;
@@ -1833,6 +1972,25 @@ export class AgyOmpApp {
     this.scheduleRender();
   }
 
+  private async restoreActiveModel(
+    targetModel: string | undefined,
+    targetEffort?: string,
+  ): Promise<void> {
+    if (targetModel && targetModel !== this.getCurrentModelId()) {
+      await this.selectModel(targetModel, false).catch(() => {});
+    }
+    if (targetEffort && this.sessionId) {
+      const effOpt = this.getEffortConfigOption();
+      if (effOpt && String(effOpt.currentValue) !== targetEffort) {
+        const effRes = await this.acp
+          .setConfigOption(this.sessionId, effOpt.id, targetEffort)
+          .catch(() => null);
+        if (effRes?.configOptions) this.configOptions = effRes.configOptions;
+        else effOpt.currentValue = targetEffort;
+      }
+    }
+  }
+
   private async forkCurrentSession(): Promise<void> {
     if (!this.sessionId) return;
     if (this.busy) {
@@ -1840,9 +1998,20 @@ export class AgyOmpApp {
       this.scheduleRender();
       return;
     }
+    const prevModelId = this.getCurrentModelId();
+    const prevEffortOpt = this.getEffortConfigOption();
+    const prevEffort =
+      typeof prevEffortOpt?.currentValue === "string" ? prevEffortOpt.currentValue : undefined;
+    const targetModel =
+      prevModelId || (this.settings.syncAgySettings !== false ? this.savedAgyModel : undefined);
+    const targetMode = this.settings.defaultMode ?? this.getCurrentModeId();
     try {
       const res = await this.acp.forkSession(this.sessionId, this.opts.cwd);
       this.applySessionState(res);
+      await this.restoreActiveModel(targetModel, prevEffort);
+      if (targetMode) {
+        await this.selectMode(targetMode, false).catch(() => {});
+      }
       this.sessionHasTurns = true;
       this.syncPaneRecoveryState();
       this.showToast("success", "Session forked", res.sessionId);
@@ -1853,6 +2022,13 @@ export class AgyOmpApp {
   }
 
   private async resumeSession(sessionId: string): Promise<void> {
+    const prevModelId = this.getCurrentModelId();
+    const prevEffortOpt = this.getEffortConfigOption();
+    const prevEffort =
+      typeof prevEffortOpt?.currentValue === "string" ? prevEffortOpt.currentValue : undefined;
+    const targetModel =
+      prevModelId || (this.settings.syncAgySettings !== false ? this.savedAgyModel : undefined);
+
     this.overlay = { type: "none" };
     this.items = [];
     this.activeThoughtItem = null;
@@ -1867,6 +2043,12 @@ export class AgyOmpApp {
     try {
       const res = await this.acp.loadSession(sessionId, this.opts.cwd);
       this.applySessionState(res);
+      await this.restoreActiveModel(targetModel, prevEffort);
+      const targetMode =
+        this.settings.defaultMode ?? (this.yoloMode ? YOLO_MODE_ID : undefined);
+      if (targetMode) {
+        await this.selectMode(targetMode, false).catch(() => {});
+      }
       this.sessionHasTurns = true;
       this.syncPaneRecoveryState();
       this.finishOpenThoughts();
@@ -2211,10 +2393,8 @@ export class AgyOmpApp {
   private openModePicker(): void {
     const opt = this.getModeConfigOption();
     let items: PickerItemData[] = [];
-    let currentId: string | null = null;
 
     if (opt && opt.type === "select") {
-      currentId = String(opt.currentValue);
       items = flattenConfigOptions(opt.options).map((o) => ({
         id: o.value,
         label: o.name,
@@ -2222,7 +2402,6 @@ export class AgyOmpApp {
         icon: "sliders",
       }));
     } else if (this.modes) {
-      currentId = this.modes.currentModeId;
       items = this.modes.availableModes.map((m) => ({
         id: m.id,
         label: m.name,
@@ -2230,6 +2409,18 @@ export class AgyOmpApp {
         icon: "sliders",
       }));
     }
+
+    if (!items.some((it) => isYoloModeId(it.id))) {
+      items.push({
+        id: YOLO_MODE_ID,
+        label: YOLO_MODE_LABEL,
+        detail: YOLO_MODE_DESCRIPTION,
+        icon: "bolt",
+        badges: [{ text: "No prompts", tone: "warning" }],
+      });
+    }
+
+    const currentId = this.getCurrentModeId() || items[0]?.id || null;
 
     this.overlay = {
       type: "picker",
@@ -2241,7 +2432,7 @@ export class AgyOmpApp {
         selectedId: currentId ?? items[0]?.id ?? null,
         currentId,
         loading: false,
-        error: items.length === 0 ? "No execution modes advertised by Antigravity." : null,
+        error: null,
         items,
       },
     };
@@ -2790,9 +2981,15 @@ export class AgyOmpApp {
         if (ent.name === "model") value = this.getModelLabel();
         else if (ent.name === "orchestrator") value = formatOrchestratorSummary(this.orchestratorConfig);
         else if (ent.name === "mode") value = this.getModeLabel();
+        else if (ent.name === "yolo") value = this.yoloMode ? "ON" : "OFF";
         else if (ent.name === "effort") value = this.getEffortLabel() ?? undefined;
         else if (ent.name === "skills") value = `${skillCount} skills`;
-        else value = m.isRecent ? "Recent" : badgeByCat[ent.category];
+        else if (ent.name === "usage") {
+          value =
+            this.quota && this.quota.groups.length > 0
+              ? formatQuotaSummarySeg(this.quota, this.getModelLabel())?.text
+              : undefined;
+        } else value = m.isRecent ? "Recent" : badgeByCat[ent.category];
 
         return {
           id: `cmd:${ent.name}`,
@@ -3775,6 +3972,14 @@ export class AgyOmpApp {
         this.addNotice("error", "Failed to switch effort", String(e)),
       );
     } else if (kind === "config-option" && state.configId && this.sessionId) {
+      const modeOpt = this.getModeConfigOption();
+      const isModeOpt = modeOpt ? state.configId === modeOpt.id : /^mode$/i.test(state.configId);
+      if (isModeOpt) {
+        void this.selectMode(itemId).catch((e) =>
+          this.addNotice("error", "Failed to switch mode", String(e)),
+        );
+        return;
+      }
       void this.acp
         .setConfigOption(this.sessionId, state.configId, itemId)
         .then((res) => {
@@ -4354,8 +4559,11 @@ export class AgyOmpApp {
       hasModalOverlay: this.overlay.type !== "none",
       modelLabel,
       modeLabel,
+      isYoloMode: this.yoloMode,
       effortLevel: effortLabel,
-      hasModeOption: Boolean(this.getModeConfigOption() || (this.modes && this.modes.availableModes.length > 0)),
+      hasModeOption: Boolean(
+        this.getModeConfigOption() || (this.modes && this.modes.availableModes.length > 0) || this.yoloMode,
+      ),
       hasEffortOption: Boolean(this.getEffortBarData()),
       isOrchestrator: isOrch,
       orchestratorSummary: orchSummary,
@@ -4511,21 +4719,12 @@ function capitalize(s: string): string {
 }
 
 function loadSettings(): UiSettings {
-  try {
-    const raw = readFileSync(SETTINGS_FILE, "utf8");
-    const parsed = JSON.parse(raw) as Partial<UiSettings>;
-    return { ...DEFAULT_SETTINGS, ...parsed };
-  } catch {
-    return { ...DEFAULT_SETTINGS };
-  }
+  const parsed = readOmpSettings() as Partial<UiSettings>;
+  return { ...DEFAULT_SETTINGS, ...parsed };
 }
 
 function saveSettings(settings: UiSettings): void {
-  try {
-    writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2), "utf8");
-  } catch {
-    // ignore permission errors in restricted sandboxes
-  }
+  updateOmpSettings(settings as unknown as Record<string, unknown>);
 }
 
 function buildModelMark(nameOrId: string): { text: string; icon?: string } | undefined {
